@@ -4403,6 +4403,32 @@
         } catch (_) {}
       });
     })();
+        // ===== الخطوة 24: إظهار سبب خطأ الاتصال في وضع pro=1 =====
+    (function () {
+      if (!IS_PRO_MODE || !mqttClient) return;
+      const badge = document.getElementById("connStatusBadge");
+      const showErr = (label, detail) => {
+        if (badge) {
+          badge.className = "text-xs px-3 py-1.5 rounded-full bg-rose-500/25 text-rose-200 border border-rose-400/40 font-bold";
+          badge.innerHTML = `<i class="fa-solid fa-triangle-exclamation ml-1"></i> ${label}`;
+        }
+        if (detail) showToast("EMQX: " + detail);
+      };
+
+      mqttClient.on("error", (err) => {
+        const msg = (err && (err.message || err.code)) ? String(err.message || err.code) : "خطأ غير معروف";
+        if (/not authorized|auth|bad user/i.test(msg)) {
+          showErr("رفض الدخول (يوزر/باسورد)", msg);
+        } else {
+          showErr("خطأ اتصال", msg);
+        }
+        console.error("[EMQX PRO ERROR]", err);
+      });
+
+      mqttClient.on("offline", () => {
+        showErr("غير متصل بالوسيط", "");
+      });
+    })();
 
   </script>
 </body>
