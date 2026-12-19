@@ -4146,6 +4146,75 @@
         if (typeof archivePush === "function") setTimeout(() => archivePush(r, true), 1500);
       }
     };
+        // ===== الخطوة 22: حالة اتصال الفرق عند الـ Owner =====
+    const ONLINE_MS = 12000;
+
+    // أي رسالة تصل من فريق تثبت إنه متصل
+    const _in22 = handleIncomingMessage;
+    handleIncomingMessage = function (t, m) {
+      _in22(t, m);
+      if (!m || !isHostAuthenticated()) return;
+      if (!["BEAT", "Q_STATUS", "SUBMIT_ANSWER", "INSTANT_JOIN"].includes(m.type)) return;
+      if (String(m.roomPin || "").trim() !== String(state.roomPin).trim()) return;
+      const id = m.teamId || m.id, dev = m.deviceId;
+      const tm = state.teams.find(x => (id && x.id === id) || (dev && x.deviceId && x.deviceId === dev));
+      if (!tm) return;
+      if (m.type === "INSTANT_JOIN" && tm.tabId !== m.tabId) return;
+      tm.connAt = Date.now();
+    };
+
+    function connInfo(t) {
+      const now = Date.now(), seen = t.connAt || 0;
+      if (seen && now - seen < ONLINE_MS)
+        return { k: "on", label: "متصل", cls: "bg-emerald-500/25 text-emerald-200 border-emerald-400/40", dot: "bg-emerald-400" };
+      const ago = Math.round((now - seen) / 1000);
+      const txt = ago >= 60 ? Math.floor(ago / 60) + " د" : ago + " ث";
+      if (seen && state.stage !== "lobby")
+        return { k: "drop", label: "انقطع الاتصال · منذ " + txt, cls: "bg-rose-500/25 text-rose-200 border-rose-400/40", dot: "bg-rose-400" };
+      if (seen)
+        return { k: "off", label: "غير متصل · منذ " + txt, cls: "bg-amber-500/20 text-amber-200 border-amber-400/30", dot: "bg-amber-400" };
+      return { k: "never", label: "لم يتصل بعد", cls: "bg-white/10 text-slate-300 border-white/15", dot: "bg-slate-400" };
+    }
+
+    function renderTeamsGrid() {
+      const g = document.getElementById("hostTeamsGrid");
+      const sorted = getSortedTeams();
+      if (!g || !sorted.length) return;
+      if (!document.getElementById("teamConnSummary")) {
+        g.insertAdjacentHTML("beforebegin", '<div id="teamConnSummary" class="mb-3 text-xs font-bold flex flex-wrap gap-2"></div>');
+      }
+      const infos = sorted.map(t => connInfo(t));
+      const n = k => infos.filter(i => i.k === k).length;
+      document.getElementById("teamConnSummary").innerHTML =
+        `<span class="px-3 py-1.5 rounded-xl border bg-emerald-500/25 text-emerald-200 border-emerald-400/40">متصل: ${n("on")}</span>` +
+        `<span class="px-3 py-1.5 rounded-xl border bg-rose-500/25 text-rose-200 border-rose-400/40">انقطع أثناء المسابقة: ${n("drop")}</span>` +
+        `<span class="px-3 py-1.5 rounded-xl border bg-amber-500/20 text-amber-200 border-amber-400/30">غير متصل: ${n("off") + n("never")}</span>`;
+      g.innerHTML = sorted.map((t, i) => {
+        const c = infos[i];
+        return `
+        <div class="p-3.5 rounded-2xl bg-black/30 border border-white/10 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-xs text-slate-400">#${i + 1}</div>
+              <div class="font-extrabold truncate">${esc(t.avatar || "✝️")} ${esc(t.name)}</div>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="text-xl font-black text-amber-400">${t.score || 0}</div>
+              <button type="button" onclick="kickTeam('${t.id}')" title="إخراج من الغرفة" class="w-8 h-8 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 text-rose-200"><i class="fa-solid fa-user-xmark"></i></button>
+            </div>
+          </div>
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold ${c.cls}"><span class="w-2 h-2 rounded-full ${c.dot}"></span>${c.label}</div>
+        </div>`;
+      }).join("");
+    }
+
+    const _rhv22 = renderHostView;
+    renderHostView = function () { _rhv22(); renderTeamsGrid(); };
+
+    setInterval(() => {
+      const hv = document.getElementById("hostView");
+      if (isHostAuthenticated() && hv && !hv.classList.contains("hidden")) renderTeamsGrid();
+    }, 2000);
   </script>
 </body>
 </html>
