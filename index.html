@@ -3886,6 +3886,233 @@
       if (prev === null && state.stage !== "question") return;
       if (["question", "reveal"].includes(state.stage)) scrollToStage("hostMainStage");
     };
+        // ===== الخطوة 20: حالة كل فريق + تقدّم تلقائي + منع الخروج الخاطئ =====
+    let _graceStart = 0, _upSent = "", _ans = null, _frozen = null, _rj = 0;
+    const GRACE_MS = 15000;
+    const _rv20 = revealAnswerNow;
+    const qTok = () => state.roundToken || ("q_" + state.qIndex);
+    const qFullMs = () => (Number((state.questions[state.qIndex] || {}).time) || 20) * 1000;
+
+    // ---------- الـ Owner: حالة كل فريق ----------
+    const isDone = t => (t.lastAnswer !== null && t.lastAnswer !== undefined) || t.qStatus === "timeup";
+    function teamExpiry(t) {
+      if (t.qStatus === "received") return (t.qRecvAt || Date.now()) + qFullMs() + GRACE_MS;
+      return _graceStart ? _graceStart + GRACE_MS : Infinity;
+    }
+    const pendingTeams = () => state.teams.filter(t => !isDone(t) && Date.now() < teamExpiry(t));
+
+    function gateCheck() {
+      if (!isHostAuthenticated() || state.stage !== "question" || state.paused || state.ended) return;
+      const over = Number(state.timeLeft) <= 0;
+      if (over && !_graceStart) _graceStart = Date.now();
+      if (!over) _graceStart = 0;
+      if (pendingTeams().length === 0 && (state.teams.length > 0 || over)) _rv20();
+    }
+
+    // الكشف التلقائي ينتظر الفرق، والزر اليدوي يكشف فوراً
+    revealAnswerNow = function () {
+      if (!isHostAuthenticated() || state.stage !== "question") return _rv20();
+      gateCheck();
+    };
+    function revealAnswerForce() { _rv20(); }
+    (function () {
+      const b = document.querySelector('button[onclick="revealAnswerNow()"]');
+      if (b) b.setAttribute("onclick", "revealAnswerForce()");
+    })();
+
+    // كل سؤال جديد: تصفير الحالات + تشغيل التقدّم التلقائي دائماً
+    const _lq20 = launchQuestion;
+    launchQuestion = function (i) {
+      _graceStart = 0;
+      state.config.autoAdvance = true;
+      state.teams.forEach(t => { t.qStatus = "none"; t.qRecvAt = 0; });
+      _lq20(i);
+    };
+
+    function statusOf(t) {
+      if (t.lastAnswer !== null && t.lastAnswer !== undefined) return ["جاوب", "bg-emerald-500/25 text-emerald-200 border-emerald-400/40"];
+      if (t.qStatus === "timeup") return ["انتهى وقته", "bg-rose-500/25 text-rose-200 border-rose-400/40"];
+      if (t.qStatus === "received") return ["استلم", "bg-blue-500/25 text-blue-200 border-blue-400/40"];
+      return ["لم يستلم", "bg-white/10 text-slate-300 border-white/15"];
+    }
+    function renderStatusBox() {
+      const el = document.getElementById("teamStatusBox");
+      if (!el) return;
+      if (state.stage !== "question") { el.innerHTML = ""; return; }
+      const done = state.teams.filter(isDone).length;
+      const pend = pendingTeams();
+      let wait = "";
+      if (Number(state.timeLeft) <= 0 && pend.length) {
+        const exp = Math.max(...pend.map(teamExpiry));
+        wait = isFinite(exp) ? ` — بانتظار الفرق… (${Math.max(0, Math.ceil((exp - Date.now()) / 1000))} ث كحد أقصى)` : " — بانتظار الفرق…";
+      }
+      el.innerHTML = `<div class="text-sm font-extrabold text-amber-300 mb-2">جاوب أو انتهى وقته: ${done} من ${state.teams.length}${wait}</div>
+        <div class="flex flex-wrap gap-2">${state.teams.map(t => {
+          const [l, c] = statusOf(t);
+          return `<span class="px-3 py-1.5 rounded-xl border text-xs font-bold ${c}">${esc(t.avatar || "✝️")} ${esc(t.name)} · ${l}</span>`;
+        }).join("")}</div>`;
+    }
+    const _rhs20 = renderHostMainStage;
+    renderHostMainStage = function (s) {
+      _rhs20(s);
+      if (state.stage !== "question") return;
+      const st = document.getElementById("hostMainStage");
+      if (!st) return;
+      st.insertAdjacentHTML("beforeend", '<div id="teamStatusBox" class="mt-6 p-4 rounded-2xl bg-black/30 border border-white/10"></div>');
+      renderStatusBox();
+    };
+    setInterval(() => { if (isHostAuthenticated()) { gateCheck(); renderStatusBox(); } }, 500);
+
+    // الـ Owner يحذف فريقاً: يبلّغه صراحةً (هو الطريقة الوحيدة لإخراج فريق)
+    const _rmT20 = removeTeam;
+    removeTeam = function (id) {
+      if (mqttClient && mqttClient.connected) {
+        mqttClient.publish(`marmina/frafra/${state.roomPin}/reject`, JSON.stringify({ type: "TEAM_REMOVED", id, reason: "kicked" }));
+      }
+      _rmT20(id);
+    };
+
+    // ---------- اللاعب ----------
+    function reportStatus(st) {
+      if (isHostAuthenticated() || !myTeamId) return;
+      publishToHost({
+        type: "Q_STATUS",
+        roomPin: sessionStorage.getItem("marmina_leader_room_pin") || state.roomPin,
+        teamId: myTeamId, deviceId: DEVICE_ID, roundToken: qTok(), status: st
+      });
+    }
+
+    // عدّاد الفريق يبدأ كاملاً من لحظة وصول السؤال إليه (ويُحفظ ضد الريفرش)
+    syncLocalTimer = function () {
+      if (state.stage !== "question") { _rt = ""; _localEnd = 0; _frozen = null; return; }
+      const now = performance.now();
+      const tok = qTok();
+      const full = qFullMs() / 1000;
+      if (tok !== _rt) {
+        _rt = tok; _frozen = null;
+        let endWall = 0;
+        try { const s = JSON.parse(sessionStorage.getItem("marmina_qend") || "null"); if (s && s.tok === tok) endWall = s.end; } catch (_) {}
+        if (!endWall) {
+          endWall = Date.now() + full * 1000;
+          try { sessionStorage.setItem("marmina_qend", JSON.stringify({ tok, end: endWall })); } catch (_) {}
+        }
+        _localEnd = now + (endWall - Date.now());
+        _shownAt = _localEnd - full * 1000;
+        reportStatus("received");
+      } else if (state.paused) {
+        if (_frozen === null) _frozen = Math.max(0, (_localEnd - now) / 1000);
+        _localEnd = now + _frozen * 1000;
+      } else {
+        _frozen = null;
+      }
+      const left = Math.max(0, Math.ceil((_localEnd - now) / 1000));
+      state.timeLeft = left;
+      const el = document.querySelector("#leaderStageContent span.text-lg.font-black");
+      if (el) el.textContent = left;
+    };
+
+    // حفظ إجابتي لإعادة إرسالها لو ضاعت
+    const _sla20 = submitLeaderAnswer;
+    submitLeaderAnswer = function (optIdx) {
+      const tok = qTok();
+      const before = mySubmittedRoundToken;
+      const elapsed = _rt === tok ? Math.max(0.1, (performance.now() - _shownAt) / 1000) : undefined;
+      _sla20(optIdx);
+      if (before !== tok && mySubmittedRoundToken === tok) _ans = { tok, optIdx, elapsed };
+    };
+
+    // انتهى وقتي دون إجابة: أبلّغ الـ Owner
+    setInterval(() => {
+      if (isHostAuthenticated() || state.stage !== "question" || !_localEnd || state.paused || !myTeamId) return;
+      const tok = qTok();
+      if (mySubmittedRoundToken === tok || _upSent === tok) return;
+      if (performance.now() >= _localEnd) { _upSent = tok; reportStatus("timeup"); renderLeaderView(); }
+    }, 300);
+
+    // إعادة إرسال الحالة/الإجابة كل 3 ثواني حتى يؤكدها الـ Owner
+    setInterval(() => {
+      if (isHostAuthenticated() || state.stage !== "question" || !myTeamId || !_rt) return;
+      const me = state.teams.find(x => x.id === myTeamId);
+      if (me && me.lastAnswer !== null && me.lastAnswer !== undefined) return;
+      const tok = qTok();
+      if (_ans && _ans.tok === tok) {
+        publishToHost({
+          type: "SUBMIT_ANSWER",
+          roomPin: sessionStorage.getItem("marmina_leader_room_pin") || state.roomPin,
+          teamId: myTeamId, optionIndex: _ans.optIdx, roundToken: tok, elapsed: _ans.elapsed
+        });
+      } else reportStatus(_upSent === tok ? "timeup" : "received");
+    }, 3000);
+
+    const _rlv20 = renderLeaderView;
+    renderLeaderView = function () {
+      _rlv20();
+      const tok = qTok();
+      if (state.stage === "question" && myTeamId && _upSent === tok && mySubmittedRoundToken !== tok) {
+        const c = document.getElementById("leaderStageContent");
+        if (c) c.innerHTML = '<div class="text-4xl mb-3 text-amber-400"><i class="fa-solid fa-hourglass-end"></i></div><div class="text-xl font-black mb-1">انتهى وقتك</div><p class="text-sm text-slate-300">بانتظار باقي الفرق…</p>';
+      }
+    };
+
+    // ---------- عدم الخروج بالخطأ + الرجوع التلقائي ----------
+    function rejoinTeam(force) {
+      const now = Date.now();
+      if (!force && now - _rj < 4000) return;
+      const pin = sessionStorage.getItem("marmina_leader_room_pin");
+      const id = sessionStorage.getItem("marmina_team_id");
+      const name = sessionStorage.getItem("marmina_team_name");
+      if (!pin || !id || !name) return;
+      _rj = now;
+      publishToHost({
+        type: "INSTANT_JOIN", roomPin: pin, id, deviceId: DEVICE_ID, tabId: TAB_ID,
+        name, avatar: sessionStorage.getItem("marmina_team_avatar") || "✝️"
+      });
+    }
+
+    const _in20 = handleIncomingMessage;
+    handleIncomingMessage = function (t, m) {
+      // الـ Owner: استقبال حالة الفريق
+      if (m && m.type === "Q_STATUS") {
+        if (isHostAuthenticated() && String(m.roomPin).trim() === String(state.roomPin).trim() &&
+            state.stage === "question" && m.roundToken === qTok()) {
+          const tm = state.teams.find(x => x.id === m.teamId) || state.teams.find(x => m.deviceId && x.deviceId === m.deviceId);
+          if (tm && !isDone(tm)) {
+            if (m.status === "received") { tm.qStatus = "received"; if (!tm.qRecvAt) tm.qRecvAt = Date.now(); }
+            if (m.status === "timeup") tm.qStatus = "timeup";
+            const hv = document.getElementById("hostView");
+            if (hv && !hv.classList.contains("hidden")) renderHostView();
+            gateCheck();
+          }
+        }
+        return;
+      }
+      // اللاعب: غياب فريقي عن رسالة واحدة لا يعني الإخراج
+      if (m && m.type === "STATE_SYNC" && m.state && !isHostAuthenticated() && myTeamId) {
+        const jp = sessionStorage.getItem("marmina_leader_room_pin");
+        if (jp && String(m.state.roomPin) === String(jp) && !(m.state.teams || []).some(x => x.id === myTeamId)) {
+          seenIn = false;
+          rejoinTeam(false);
+        }
+      }
+      _in20(t, m);
+      if (m && m.type === "SUBMIT_ANSWER" && isHostAuthenticated()) gateCheck();
+    };
+
+    // لو ظهر اللاعب في الصفحة الرئيسية وهو مسجّل في غرفة: يرجع تلقائياً
+    setInterval(() => {
+      if (isHostAuthenticated() || isHostUrlRequested()) return;
+      const pin = sessionStorage.getItem("marmina_leader_room_pin");
+      const id = sessionStorage.getItem("marmina_team_id");
+      const name = sessionStorage.getItem("marmina_team_name");
+      if (!pin || !id || !name) return;
+      const jb = document.getElementById("leaderJoinBox");
+      if (jb && !jb.classList.contains("hidden")) {
+        if (!myTeamId) myTeamId = id;
+        subscribeToRoomTopic(pin);
+        rejoinTeam(false);
+        renderLeaderView();
+      }
+    }, 3000);
   </script>
 </body>
 </html>
