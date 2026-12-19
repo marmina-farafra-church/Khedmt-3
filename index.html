@@ -4336,6 +4336,100 @@
         showErr("غير متصل بالوسيط", "");
       });
     })();
+        // ===== الخطوة 25: تسريع كشف الانقطاع (2.5 ثانية) + توست للـ Owner + تعويض ثلثين المدة في الوقت والسكور =====
+    (function () {
+      // 1. تسريع النبضة (BEAT) عند اللاعب إلى ثانية واحدة (1000ms)
+      if (typeof state !== "undefined" && state.role === "player" && typeof mqttClient !== "undefined" && mqttClient) {
+        setInterval(() => {
+          if (mqttClient && mqttClient.connected && state.roomCode && state.teamId) {
+            const p = {
+              type: "BEAT",
+              room: state.roomCode,
+              teamId: state.teamId,
+              name: state.teamName || "",
+              ts: Date.now()
+            };
+            try {
+              mqttClient.publish(getTopic(state.roomCode, "beats"), JSON.stringify(p), { qos: 0 });
+            } catch (e) {}
+          }
+        }, 1000);
+      }
+
+      // 2. تسريع كشف الانقطاع عند الـ Owner (2.5 ثانية) + إشعار توست فوري
+      if (typeof state !== "undefined" && state.role === "host") {
+        window.ONLINE_MS = 2500; // 2.5 ثانية
+        const _lastStatusMap = {};
+
+        setInterval(() => {
+          if (!state.teams || !state.teams.length) return;
+          const now = Date.now();
+          let changed = false;
+
+          state.teams.forEach((t) => {
+            const lastBeat = t.lastSeen || 0;
+            const isOnline = (now - lastBeat) <= 2500;
+            const prev = _lastStatusMap[t.id];
+
+            if (prev === true && !isOnline) {
+              if (typeof showToast === "function") showToast(`⚠️ انقطع اتصال: ${t.name}`);
+              changed = true;
+            } else if (prev === false && isOnline) {
+              if (typeof showToast === "function") showToast(`✅ عاد للاتصال: ${t.name}`);
+              changed = true;
+            }
+            _lastStatusMap[t.id] = isOnline;
+          });
+
+          if (changed && typeof renderTeams === "function") {
+            renderTeams();
+          }
+        }, 1000);
+      }
+
+      // 3. تعويض ثلثين مدة الفصل (~67%) للاعب في الوقت المتبقي وفي حساب نقط السرعة
+      if (typeof mqttClient !== "undefined" && mqttClient) {
+        let _discAt25 = null;
+
+        const onOffline25 = () => {
+          // نتحقق إن اللاعب جوه سؤال لسه ما جاوبش عليه
+          if (typeof state !== "undefined" && state.role === "player" && !state.hasAnswered && !_discAt25) {
+            _discAt25 = Date.now();
+          }
+        };
+
+        const onConnect25 = () => {
+          if (_discAt25 && typeof state !== "undefined" && state.role === "player" && !state.hasAnswered) {
+            const offSec = Math.max(0, (Date.now() - _discAt25) / 1000);
+            _discAt25 = null;
+
+            // لو الفصلة كانت ثانية أو أكتر، نحسب تعويض ثلثين المدة
+            if (offSec >= 1) {
+              const compSec = Math.round(offSec * (2 / 3));
+              const compMs = compSec * 1000;
+
+              // إضافة التعويض للعدّاد المحلي (عشان يلحق يجاوب) ولوقت البداية (عشان السكور يتحسب بعد التعويض)
+              if (typeof window._localEnd === "number") {
+                window._localEnd += compMs;
+                sessionStorage.setItem("marmina_qend", String(window._localEnd));
+              }
+              if (typeof window._shownAt === "number") {
+                window._shownAt += compMs;
+                sessionStorage.setItem("marmina_qstart", String(window._shownAt));
+              }
+
+              if (typeof showToast === "function" && compSec > 0) {
+                showToast(`⏱️ تم تعويضك بـ ${compSec} ثانية بعد عودة النت`);
+              }
+            }
+          }
+        };
+
+        mqttClient.on("offline", onOffline25);
+        mqttClient.on("close", onOffline25);
+        mqttClient.on("connect", onConnect25);
+      }
+    })();
 
   </script>
 </body>
