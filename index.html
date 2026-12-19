@@ -4113,6 +4113,39 @@
         renderLeaderView();
       }
     }, 3000);
+        // ===== الخطوة 21: إعادة فتح غرفة منتهية =====
+    // اللاعب لا يعتمد على الأرشيف المحلي، والمرجع هو الـ Owner فقط
+    submitJoinRequest = function () {
+      const code = (document.getElementById("joinRoomCode").value || "").trim();
+      const name = (document.getElementById("joinTeamName").value || "").trim();
+      if (code.length !== 4) return showToast("أدخل كود الغرفة المكون من 4 أرقام");
+      if (!name) return showToast("اكتب اسم الفريق");
+      if (!mqttClient || !mqttClient.connected) return showToast("لا يوجد اتصال الآن، حاول مرة أخرى");
+
+      const id = stableId(code, DEVICE_ID, "x");
+      myTeamId = id;
+      seenIn = false;
+      sessionStorage.setItem("marmina_team_id", id);
+      sessionStorage.setItem("marmina_team_name", name);
+      sessionStorage.setItem("marmina_team_avatar", selectedAvatar);
+      sessionStorage.setItem("marmina_leader_room_pin", code);
+      subscribeToRoomTopic(code);
+      publishToHost({ type: "INSTANT_JOIN", roomPin: code, id, deviceId: DEVICE_ID, tabId: TAB_ID, name, avatar: selectedAvatar });
+      renderLeaderView();
+    };
+
+    // لما تعيد فتح غرفة من «الغرف السابقة»: تشيل علامة «منتهية» وتتزامن
+    const _re21 = reenterSavedRoom;
+    reenterSavedRoom = function (i) {
+      const pin = savedRooms[i] && savedRooms[i].roomPin;
+      _re21(i);
+      const r = savedRooms.find(x => String(x.roomPin) === String(pin));
+      if (r) {
+        r.ended = false;
+        try { localStorage.setItem(SAVED_ROOMS_KEY, JSON.stringify(savedRooms)); } catch (_) {}
+        if (typeof archivePush === "function") setTimeout(() => archivePush(r, true), 1500);
+      }
+    };
   </script>
 </body>
 </html>
