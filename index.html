@@ -4430,7 +4430,14 @@
         mqttClient.on("connect", onConnect25);
       }
     })();
-
+document.head.insertAdjacentHTML('beforeend', `
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <meta name="theme-color" content="#1b2f4e">
+`);
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js');
+}
   </script>
 </body>
 </html>
