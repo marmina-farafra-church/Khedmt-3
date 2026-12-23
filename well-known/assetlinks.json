@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "io.github.marmina_farafra_church.twa",
+        "sha256_cert_fingerprints": ["F3:67:91:8E:75:9D:E7:28:64:45:06:C3:76:AF:BB:48:51:7A:CB:7E:F4:B4:9D:87:88:2D:E6:F7:71:54:82:5E"]
+      }
+    }]
