@@ -4438,6 +4438,18 @@ document.head.insertAdjacentHTML('beforeend', `
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js');
 }
+    document.querySelector('main').insertAdjacentHTML('beforeend', `
+  <footer id="sigFooter">
+    <img src="signature.png" width="1200" height="600" loading="lazy"
+         alt="فليضئ نوركم هكذا قدام الناس - اذكروني في صلواتكم - Hani Emad">
+  </footer>
+`);
+document.head.insertAdjacentHTML('beforeend', `<style>
+  #sigFooter { display:none; margin-top:32px; text-align:center; }
+  #sigFooter img { width:100%; max-width:620px; height:auto; margin:auto; }
+  main:has(#hubView:not(.hidden)):not(:has(#hubRoomsPanel:not(.hidden))) #sigFooter,
+  main:has(#leaderView:not(.hidden) #leaderJoinBox:not(.hidden)) #sigFooter { display:block; }
+</style>`);
   </script>
 </body>
 </html>
